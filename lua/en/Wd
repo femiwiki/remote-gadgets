@@ -86,6 +86,7 @@ local aliasesP = {
 	statedIn                = "P248",
 	pages                   = "P304",
 	language                = "P407",
+	wikimediaLanguageCode   = "P424",
 	hasPart                 = "P527",
 	publicationDate         = "P577",
 	startTime               = "P580",
@@ -620,7 +621,7 @@ function Config:new()
 
 	cfg.periods = {true, true, true}  -- future = true, current = true, former = true
 	cfg.flagPeriod = false
-	cfg.atDate = {parseDate(os.date('!%Y-%m-%d'))}  -- today as {year, month, day}
+	cfg.atDate = nil  -- {year, month, day}; nil means today, see getAtDate()
 
 	cfg.mdyDate = false
 	cfg.singleClaim = false
@@ -869,7 +870,7 @@ function Config:getValue(snak, raw, link, short, anyLang, unitOnly, noSpecial, t
 
 				return mw.getCurrentFrame():extensionTag("math", datavalue, attribute)
 			elseif subtype == 'external-id' and link then
-				local url = p._property{aliasesP.formatterURL, [p.args.eid] = snak.property}  -- get formatter URL
+				local url = p._property{p.flags.raw, aliasesP.formatterURL, [p.args.eid] = snak.property}  -- get formatter URL
 
 				if url ~= "" then
 					url = mw.ustring.gsub(url, "$1", datavalue)
@@ -1454,6 +1455,15 @@ function Config:rankMatches(rankPos)
 	end
 end
 
+-- Optimization: Only read today's date when a comparison needs it.
+-- Reading the date makes the page's parser cache entry expire at midnight (T416616)
+function Config:getAtDate()
+	if not self.atDate then
+		self.atDate = {parseDate(os.date('!%Y-%m-%d'))}
+	end
+	return self.atDate[1], self.atDate[2], self.atDate[3]
+end
+
 function Config:timeMatches(claim)
 	local startTime = nil
 	local startTimeY = nil
@@ -1486,24 +1496,31 @@ function Config:timeMatches(claim)
 		endTimeD = nil
 	end
 
+	if startTimeY == nil and endTimeY == nil then
+		-- no start or end time: always current, never future or former
+		return self.periods[2]
+	end
+
+	local atY, atM, atD = self:getAtDate()
+
 	if self.periods[1] then
 		-- future
-		if startTimeY and datePrecedesDate(self.atDate[1], self.atDate[2], self.atDate[3], startTimeY, startTimeM, startTimeD) then
+		if startTimeY and datePrecedesDate(atY, atM, atD, startTimeY, startTimeM, startTimeD) then
 			return true
 		end
 	end
 
 	if self.periods[2] then
 		-- current
-		if (startTimeY == nil or not datePrecedesDate(self.atDate[1], self.atDate[2], self.atDate[3], startTimeY, startTimeM, startTimeD)) and
-		   (endTimeY == nil or datePrecedesDate(self.atDate[1], self.atDate[2], self.atDate[3], endTimeY, endTimeM, endTimeD)) then
+		if (startTimeY == nil or not datePrecedesDate(atY, atM, atD, startTimeY, startTimeM, startTimeD)) and
+		   (endTimeY == nil or datePrecedesDate(atY, atM, atD, endTimeY, endTimeM, endTimeD)) then
 			return true
 		end
 	end
 
 	if self.periods[3] then
 		-- former
-		if endTimeY and not datePrecedesDate(self.atDate[1], self.atDate[2], self.atDate[3], endTimeY, endTimeM, endTimeD) then
+		if endTimeY and not datePrecedesDate(atY, atM, atD, endTimeY, endTimeM, endTimeD) then
 			return true
 		end
 	end
@@ -1822,9 +1839,6 @@ function State:getReference(statement)
 	local citeConfig = i18n['cite']['config']
 	local citeTypes = i18n['cite']['output-types']
 	
-	-- will hold rendered properties of the reference which are not directly from statement.snaks, 
-	-- Namely, is URL generated from an external ID.
-    local additionalProcessedProperties = {}
     -- for each citation type, there will be an associative array that associates lists of rendered properties
     -- to citation-template parameters
     local candidateParams = {}
@@ -1835,7 +1849,7 @@ function State:getReference(statement)
 	local citeErrors = {}
 	local referenceEmpty = true  -- will be set to false if at least one parameter is left unremoved
 
-	local version = 12  -- increment this each time the below logic is changed to avoid conflict errors
+	local version = 13  -- increment this each time the below logic is changed to avoid conflict errors
 
 	if not statement.snaks then
 		return {}
@@ -1856,33 +1870,6 @@ function State:getReference(statement)
 		statement.snaks[aliasesP.image] = nil
 	end
 
-	-- don't include "language" if it is equal to the local one
-	if self:getReferenceDetail(statement.snaks, aliasesP.language) == self.conf.langName then
-		statement.snaks[aliasesP.language] = nil
-	end
-    
-    if statement.snaks[aliasesP.statedIn] and not statement.snaks[aliasesP.referenceURL] then
-    	-- "stated in" was given but "reference URL" was not.
-    	-- get "Wikidata property" properties from the item in "stated in"
-    	-- if any of the returned properties of the external-id datatype is in statement.snaks, generate a link from it and use the link in the reference
-    	
-    	-- find the "Wikidata property" properties in the item from "stated in"
-    	local wikidataPropertiesOfSource = mw.text.split(p._properties{p.flags.raw, aliasesP.wikidataProperty, [p.args.eid] = self.conf:getValue(statement.snaks[aliasesP.statedIn][1], true, false)}, ", ", true)
-    	for i, wikidataPropertyOfSource in pairs(wikidataPropertiesOfSource) do
-    		if statement.snaks[wikidataPropertyOfSource] and statement.snaks[wikidataPropertyOfSource][1].datatype == "external-id" then
-    			local tempLink = self:getReferenceDetail(statement.snaks, wikidataPropertyOfSource, false, true)  -- not raw, linked
-    			if mw.ustring.match(tempLink, "^%[%Z- %Z+%]$") then  -- getValue returned a URL in square brackets.
-    				-- the link is in wiki markup, so strip the square brackets and the display text
-    				-- gsub also returns another, discarted value, therefore the result is assigned to tempLink first
-    				tempLink = mw.ustring.gsub(tempLink, "^%[(%Z-) %Z+%]$", "%1")
-    		    	additionalProcessedProperties[aliasesP.referenceURL] = {tempLink}
-    			    statement.snaks[wikidataPropertyOfSource] = nil
-    			    break
-    			end
-    		end
-    	end
-    end
-    
     -- initialize candidateParams and citeParams
     for _, citeType in ipairs(citeTypes) do
     	candidateParams[citeType] = {}
@@ -1900,16 +1887,10 @@ function State:getReference(statement)
 				break
 			end
 			repeat  -- just a simple wrapper to emulate "continue"
-				-- set mappingKey and prefix
+				-- set mappingKey
 				local mappingKey
-				local prefix = ""
 				if statement.snaks[refProperty][1].datatype == 'external-id' then
 					mappingKey = "external-id"
-					prefix = self.conf:getLabel(refProperty)
-		
-					if prefix ~= "" then
-						prefix = prefix .. " "
-					end
 				else
 					mappingKey = refProperty
 				end
@@ -1923,7 +1904,8 @@ function State:getReference(statement)
 				-- handle unknown properties in the reference
 				if not paramName then
 					referenceEmpty = false
-					local error_message = errorText("unknown-property-in-ref", refProperty)
+					local propertyWikitext = "[[d:Special:EntityPage/" .. refProperty .. "|" .. self.conf:getLabel(refProperty) .. " (" .. refProperty .. ")]]"
+					local error_message = errorText("unknown-property-in-ref", propertyWikitext)
 					assert(error_message)  -- Should not be nil
 					citeErrors[citeType] = error_message
 					break
@@ -1935,12 +1917,16 @@ function State:getReference(statement)
 				if isValueInTable(paramName, citeConfig[citeType]["raw-value-params"] or {}) then
 					raw = true
 				end
+				local customRenderer = nil
+				if citeConfig[citeType]["customRenderers"] then
+					customRenderer = citeConfig[citeType]["customRenderers"][paramName]
+				end
 				if isValueInTable(paramName, citeConfig[citeType]["numbered-params"] or {}) then
 					-- Multiple values may be given.
-					processedProperty = self:getReferenceDetails(statement.snaks, refProperty, raw, self.linked, true)  -- anyLang = true
+					processedProperty = self:getReferenceDetails(statement.snaks, refProperty, raw, self.linked, true, customRenderer)  -- anyLang = true
 				else
 					-- If multiple values are given, all but the first suitable one are discarted.
-					processedProperty = {self:getReferenceDetail(statement.snaks, refProperty, raw, self.linked and (statement.snaks[refProperty][1].datatype ~= 'url'), true)}  -- link = true/false, anyLang = true
+					processedProperty = {self:getReferenceDetail(statement.snaks, refProperty, raw, self.linked and (statement.snaks[refProperty][1].datatype ~= 'url'), true, customRenderer)}  -- link = true/false, anyLang = true
 				end
 		
 				if #processedProperty == 0 then
@@ -1955,11 +1941,12 @@ function State:getReference(statement)
                 end
                 
                 -- find the priority of refProperty
+				-- (the actual index is mappingKey, not refProperty, because of external IDs)
                 local thisPropertyPriority = -1
-                local thisParamPrioritization = citeConfig[citeType]["prioritization"][paramName]
+                local thisParamPrioritization = (citeConfig[citeType]["prioritization"] or {})[paramName]
                 if thisParamPrioritization then
-	                for i_priority, i_property in ipairs(thisParamPrioritization) do 
-	                	if i_property == refProperty then
+	                for i_priority, i_key in ipairs(thisParamPrioritization) do 
+	                	if i_key == mappingKey then
 	                		thisPropertyPriority = i_priority
 	                	end
 	                end
@@ -1968,7 +1955,7 @@ function State:getReference(statement)
                 for _, propertyValue in pairs(processedProperty) do
                 	table.insert(
                 		candidateValuesAndPriorities[paramName],
-                		{prefix .. propertyValue, thisPropertyPriority}
+                		{propertyValue, thisPropertyPriority}
                 	)
                 end
             until true
@@ -1994,37 +1981,6 @@ function State:getReference(statement)
 					table.insert(candidateParams[citeType][paramName], valuePriorityPair[1])
 				end
 			end
-		end
-	end
-	
-	-- handle additional properties
-	for refProperty in pairs(additionalProcessedProperties) do
-		for _, citeType in ipairs(citeTypes) do
-			repeat
-				-- skip if there already have been errors
-				if citeErrors[citeType] then
-					break
-				end
-				
-                local paramName = citeParamMapping[citeType][refProperty]
-				-- handle unknown properties in the reference
-				if not paramName then
-					-- Skip this additional property, but do not cause an error.
-					break
-				end
-				if paramName == "" then
-					break
-				end
-				
-				referenceEmpty = false
-                
-                if not candidateParams[citeType][paramName] then
-                	candidateParams[citeType][paramName] = {}
-                end
-                for _, propertyValue in pairs(additionalProcessedProperties[refProperty]) do
-                	table.insert(candidateParams[citeType][paramName], propertyValue)
-                end
-			until true
 		end
 	end
 	
@@ -2095,7 +2051,8 @@ function State:getReference(statement)
 	elseif not referenceEmpty then
 		refContent = errorText("malformed-reference-header")
 	    for _, citeType in ipairs(citeTypes) do
-	    	refContent = refContent .. errorText("template-failure-reason", citeConfig[citeType]["template"], citeErrors[citeType])
+			local templateWikitext = "<nowiki>{{</nowiki>[[Template:" .. citeConfig[citeType]["template"] .. "|" .. citeConfig[citeType]["template"] .. "]]<nowiki>}}</nowiki>"
+	    	refContent = refContent .. errorText("template-failure-reason", templateWikitext, citeErrors[citeType])
 	    end
 		refContent = refContent .. errorText("malformed-reference-footer")
 	end
@@ -2116,7 +2073,7 @@ function State:getReference(statement)
 end
 
 -- gets a detail of one particular type for a reference
-function State:getReferenceDetail(snaks, dType, raw, link, anyLang)
+function State:getReferenceDetail(snaks, dType, raw, link, anyLang, customRenderer)
 	local switchLang = anyLang
 	local value = nil
 
@@ -2127,7 +2084,20 @@ function State:getReferenceDetail(snaks, dType, raw, link, anyLang)
 	-- if anyLang, first try the local language and otherwise any language
 	repeat
 		for _, v in ipairs(snaks[dType]) do
-			value = self.conf:getValue(v, raw, link, false, anyLang and not switchLang, false, true)  -- noSpecial = true
+			local defaultRenderer = function ()
+				return self.conf:getValue(v, raw, link, false, anyLang and not switchLang, false, true)  -- noSpecial = true
+			end
+			if customRenderer then
+				value = customRenderer(
+					v, dType,
+					defaultRenderer,
+					p._properties,
+					function (...) return self.conf:getValue(unpack(arg)) end,
+					snaks
+				)
+			else
+				value = defaultRenderer()
+			end
 
 			if value then
 				break
@@ -2145,7 +2115,7 @@ function State:getReferenceDetail(snaks, dType, raw, link, anyLang)
 end
 
 -- gets the details of one particular type for a reference
-function State:getReferenceDetails(snaks, dType, raw, link, anyLang)
+function State:getReferenceDetails(snaks, dType, raw, link, anyLang, customRenderer)
 	local values = {}
 
 	if not snaks[dType] then
@@ -2153,8 +2123,24 @@ function State:getReferenceDetails(snaks, dType, raw, link, anyLang)
 	end
 
 	for _, v in ipairs(snaks[dType]) do
-		-- if nil is returned then it will not be added to the table
-		values[#values + 1] = self.conf:getValue(v, raw, link, false, anyLang, false, true)  -- noSpecial = true
+		local defaultRenderer = function ()
+			return self.conf:getValue(v, raw, link, false, anyLang, false, true)  -- noSpecial = true
+		end
+		local value
+		if customRenderer then
+			value = customRenderer(
+				v, dType,
+				defaultRenderer,
+				p._properties,
+				function (...) return self.conf:getValue(unpack(arg)) end,
+				snaks
+			)
+		else
+			value = defaultRenderer()
+		end
+		
+		-- if value is nil then it will not be added to the table
+		values[#values + 1] = value
 	end
 
 	return values
