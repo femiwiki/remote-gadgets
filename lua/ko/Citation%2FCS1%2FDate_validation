@@ -517,6 +517,15 @@ local function check_date (date_string, tCOinS_date)
 		if 0 == month then return false; end
 		anchor_year = year;
 
+	elseif date_string:match("^[1-9]%d%d%d년 [1-9]%d?월–[1-9]%d?월$") or date_string:match("^[1-9]%d%d%d년 [1-9]%d?–[1-9]%d?월$")
+		or date_string:match("^[1-9]%d%d%d년 [1-9]%d?월~[1-9]%d?월$") or date_string:match("^[1-9]%d%d%d년 [1-9]%d?~[1-9]%d?월$") then	-- ko: year month range (2017년 3월–4월 · 2017년 3–4월 · 2017년 3월~4월)
+		year, month, month2 = date_string:match("^(%d%d%d%d)년 (%d%d?)[^%d]+(%d%d?)월$");
+		month = tonumber(month); month2 = tonumber(month2);
+		if 1 > month or 12 < month or 1 > month2 or 12 < month2 or month >= month2 then return false; end	-- left to right, earlier to later, not the same
+		if not is_valid_year(year) then return false; end
+		anchor_year = year;
+		year2 = year;																-- for metadata
+
 	elseif date_string:match("^[1-9]%d%d%d년 [1-9]%d?월$") then					-- ko: year month
 		year, month=date_string:match("(%d%d%d%d)년 (%d%d*월)");
 		month = get_month_number (month);
