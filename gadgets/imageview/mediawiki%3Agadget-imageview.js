@@ -390,6 +390,34 @@
 		return true;
 	}
 
+	// 섬네일 아래의 확대 아이콘은 링크의 ::after로 그려져 링크 자체가 눌린 것으로 잡힘.
+	// 이 아이콘을 누르면 원래대로 파일 문서로 이동함
+	function isMagnifyClick(event, link) {
+		if (event.target !== link || !link.closest("figure")) {
+			return false;
+		}
+		const icon = getComputedStyle(link, "::after");
+		if (icon.content === "none" || icon.backgroundImage === "none") {
+			return false;
+		}
+		const box = link.getBoundingClientRect();
+		const width = parseFloat(icon.width);
+		const height = parseFloat(icon.height);
+		const left =
+			icon.left === "auto"
+				? box.right - parseFloat(icon.right) - width
+				: box.left + parseFloat(icon.left);
+		const top = box.bottom - parseFloat(icon.bottom) - height;
+		// 작은 아이콘이라 둘레를 조금 넉넉히 잡음
+		const slack = 4;
+		return (
+			event.clientX >= left - slack &&
+			event.clientX <= left + width + slack &&
+			event.clientY >= top - slack &&
+			event.clientY <= top + height + slack
+		);
+	}
+
 	document.addEventListener("click", (event) => {
 		const link =
 			event.target instanceof Element && event.target.closest(LINK_SELECTOR);
@@ -401,7 +429,8 @@
 			event.metaKey ||
 			event.shiftKey ||
 			event.altKey ||
-			link.closest(".ve-ce-surface")
+			link.closest(".ve-ce-surface") ||
+			isMagnifyClick(event, link)
 		) {
 			return;
 		}
