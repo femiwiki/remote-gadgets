@@ -8,7 +8,7 @@ local p = {}
 
 function p.init(aliasesP)
 	p = {
-		["version"] = "8",  -- increment this each time the below parameters are changed to avoid reference conflict errors
+		["version"] = "9",  -- increment this each time the below parameters are changed to avoid reference conflict errors
 		["errors"] = {
 			["unknown-data-type"]          = "Unknown or unsupported datatype '%s'.",
 			["missing-required-parameter"] = "No required parameters defined, needing at least one",
@@ -18,11 +18,11 @@ function p.init(aliasesP)
 			["no-such-function"]           = 'The function "%s" does not exist',  -- equal to the standard module error message
             ["no-such-reference-template"] = 'Error: template "%s", which is set in %s as the output template for the citation-output type "%s", does not exist',
             -- Parts of the error message signalling a malformed reference.
-            ["malformed-reference-header"] = "<span style=\"color:#dd3333\">\nError: Unable to display the reference from Wikidata properly. Technical details:\n",
-            ["malformed-reference-footer"] = "See [[Module:wd/doc#References|the documentation]] for further details.\n</span>\n[[Category:Module:Wd reference errors]]",
-            ["template-failure-reason"]    = "* Reason for the failure of {{tl|%s}}: %s\n",
+            ["malformed-reference-header"] = "<div style=\"color:#dd3333\">\nError: Unable to display the reference from Wikidata properly. Technical details:\n",
+            ["malformed-reference-footer"] = "See [[Module:wd/doc#References|the documentation]] for further details.\n</div>\n[[Category:Module:Wd reference errors]]",
+            ["template-failure-reason"]    = "* Reason for the failure of %s: %s\n",
             ["missing-mandatory-param"]    = 'The output template call would miss the mandatory parameter <code>%s</code>.',
-            ["unknown-property-in-ref"]    = 'The Wikidata reference contains the property {{property|%s}}, which is not assigned to any parameter of this template.'
+            ["unknown-property-in-ref"]    = 'The Wikidata reference contains the property %s, which is not assigned to any parameter of this template.'
 		},
 		["info"] = {
 			["edit-on-wikidata"] = "Edit this on Wikidata"
@@ -86,7 +86,8 @@ function p.init(aliasesP)
 					[aliasesP.quote]                   = "quote",
 					[aliasesP.pages]                   = "pages",  -- extra option
 					[aliasesP.publishedIn]             = "website",
-					[aliasesP.sectionVerseOrParagraph] = "at"
+					[aliasesP.sectionVerseOrParagraph] = "at",
+					["external-id"]                    = "url",  -- used for any type of database property ID
 				},
 				["q"] = {
 					-- <= left side: all allowed reference properties for *sources other than web pages* per https://www.wikidata.org/wiki/Help:Sources
@@ -106,13 +107,34 @@ function p.init(aliasesP)
 			["config"] = {
 				-- supported fields:
 				--     - template: name of the template used for output
-				--     - numbered-params: citation params accepting an arbitrary number of values by numbering the params (e.g. author1, author2)
-				--     - raw-value-params: params taking a raw value (which means the property is rendered with getValue with raw=true)
-				--     - mandatory-params: params that are required be in the template call (after potentially appending numbers to params listed in numbered-params)
-				--     - prioritization: table associating a list of properties, in the order in which they are preferred, to template parameters;
-				--                       properties not mentioned here have the lowest priority;
-				--                       prioritization of properties handled through additionalProcessedProperties is unsupported;
-				--                       no key of this table can be from numbered-params 
+				--     - numbered-params: 
+				--         citation params accepting an arbitrary number of values
+				--         by numbering the params (e.g. author1, author2)
+				--     - raw-value-params:
+				--         params taking a raw value (which means the property is
+				--         rendered with getValue with raw=true)
+				--     - mandatory-params:
+				--         params that are required to be in the template call
+				--         (after potentially appending numbers
+				--         to params listed in numbered-params)
+				--     - prioritization:
+				--         table associating a list of properties, in the order
+				--         in which they are preferred, to template parameters;
+				--         properties not mentioned here have the lowest priority;
+				--         no key of this table can be from numbered-params
+				--     - customRenderers:
+				--         functions that override the default way a single
+				--         Wikidata value is rendered (converted into a suitable
+				--         template argument) for the given template parameter;
+				--         these functions receive the following arguments:
+				--             snak				--	the Wikidata value to be rendered
+				--             refProperty		--	the property with which `snak` is associated;
+			    --									this is useful if this custom renderer handles
+			    --									multiple properties
+				--             defaultRenderer	--	argumentless function that returns a string
+				--									containing the default rendering of `snak`
+				--			   propertiesFunc	--	the function `_properties`, as defined by the wd module
+				--			   getValue			--	the internal module function used for rendering snaks
 				-- Leaving out the "template" field causes the output type to be ignored.
 				["web"] = {
 					["template"] = "Cite web",
@@ -120,7 +142,45 @@ function p.init(aliasesP)
 					["mandatory-params"] = {"url"},
 					["prioritization"] = {
 						["date"] = {aliasesP.lastUpdate, aliasesP.publicationDate},
-						["title"] = {aliasesP.title, aliasesP.subjectNamedAs}
+						["title"] = {aliasesP.title, aliasesP.subjectNamedAs},
+						["url"] = {aliasesP.referenceURL, "external-id"}
+					},
+					["customRenderers"] = {
+						["language"] = function (snak, _, defaultRenderer, propertiesFunc, getValue)
+							-- Discart the local language.
+							local langQID = getValue(snak, true, false)  -- argument explanation: raw, not linked
+							if mw.language.getContentLanguage().code == propertiesFunc{aliasesP.wikimediaLanguageCode, ["eid"] = langQID} then 
+								return nil
+							end
+							return defaultRenderer()
+						end,
+						
+						["url"] = function (snak, refProperty, defaultRenderer, propertiesFunc, getValue, snaks)
+						    if refProperty == aliasesP.referenceURL then
+								-- plain URLs from Wikidata don't need special handling.
+								return defaultRenderer()
+							end
+							-- Now we know that `snak` contains an external ID. We want to convert it into a URL.
+							if not snaks[aliasesP.statedIn] then
+								-- No source database is cited explicitly. Wikidata discourages this.
+								return nil  -- Don't return anything in this case.
+							end
+							-- Check if the ID indeed refers to the cited source given in the "Stated in" field.
+							local citedSourceQID = getValue(snaks[aliasesP.statedIn][1], true, false)  -- argument explanation: raw, not linked
+							local sourceAssociatedProps = propertiesFunc{"raw", aliasesP.wikidataProperty, ["eid"] = citedSourceQID}  -- fetch the associated properties for the cited source
+							for i, associatedProp in pairs(mw.text.split(sourceAssociatedProps, ", ", true)) do
+								if associatedProp == refProperty then
+									-- The external ID indeed refers to the source identified by citedSourceQID.
+									local renderedSnak = getValue(snak, false, true)  -- not raw, linked
+									if mw.ustring.match(renderedSnak, "^%[%Z- %Z+%]$") then
+										-- The last getValue call returned a URL in square brackets.
+										-- strip link wikisyntax, and return the bare URL
+										local url = mw.ustring.gsub(renderedSnak, "^%[(%Z-) %Z+%]$", "%1")  -- gsub returns two values
+                                        return url
+									end
+								end
+							end
+						end,
 					}
 				},
 				["q"] = {
@@ -129,6 +189,15 @@ function p.init(aliasesP)
 					["mandatory-params"] = {"1"},
 					["prioritization"] = {
 						["date"] = {aliasesP.lastUpdate, aliasesP.publicationDate}
+					},
+					["customRenderers"] = {
+						["id"] = function (_, refProperty, defaultRenderer)
+							local output = defaultRenderer()
+							if output then
+								output = mw.wikibase.getLabel(refProperty) .. " " .. output
+							end
+							return output
+						end,
 					}
 				}
 			}
