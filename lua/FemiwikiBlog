@@ -306,23 +306,65 @@ function p.atom( frame )
 	}, '\n' )
 end
 
---- 쉼표로 나눈 해시태그들을 {{FEDIFEEDSTAGS:}}에 넘깁니다.
--- 틀:페미위키 블로그 포스트의 tags 매개변수에서 부릅니다. 매개변수를 <translate> 안에 두면
--- 번역 문서마다 다른 태그를 붙일 수 있습니다. 앞뒤 공백과 "#"은 FediFeeds가 떼어 냅니다.
--- @param frame.args[1] "OpenTofu, Terraform"처럼 쉼표로 나눈 태그들
--- @return string 빈 문자열
+--- 문서 주제 분류 문서에 적은 영어 이름을 읽습니다.
+-- 분류 문서에 {{문서 주제 영어 이름|MediaWiki}}처럼 적습니다. 분류 문서를 읽으면 이 모듈을 부른
+-- 문서가 그 분류 문서를 끌어온 것으로 기록되므로, 영어 이름을 고치면 번역 문서도 다시 렌더링됩니다.
+-- @param tag 분류 이름에서 "문서 주제/" 뒤의 부분
+-- @return string|nil 영어 이름, 분류 문서가 없거나 영어 이름이 없으면 nil
+local function englishName( tag )
+	local title = mw.title.new( '문서 주제/' .. tag, 14 )
+	local content = title and title:getContent()
+	if not content then
+		return nil
+	end
+	local name = mw.ustring.match( content, '{{%s*문서 주제 영어 이름%s*|%s*([^|}]-)%s*}}' )
+	if name == nil or name == '' then
+		return nil
+	end
+	return name
+end
+
+--- 태그를 마스토돈이 읽는 해시태그 꼴로 바꿉니다. 글자, 숫자, 밑줄만 남기므로
+-- "AWS Lambda"는 "AWSLambda", "MediaWiki 1.47"은 "MediaWiki147"이 됩니다.
+local function hashtag( tag )
+	return ( mw.ustring.gsub( tag, '[^%w_]', '' ) )
+end
+
+--- 쉼표로 나눈 태그들로 문서를 문서 주제 분류에 넣고, 같은 태그를 해시태그로 {{FEDIFEEDSTAGS:}}에 넘깁니다.
+-- 틀:페미위키 블로그 포스트의 tags 매개변수에서 부릅니다. 태그 하나가 분류:문서 주제/<태그>
+-- 하나이고, 해시태그는 태그에서 띄어쓰기와 문장 부호를 뺀 것입니다.
+--
+-- tags는 <translate> 밖에 한국어로 둡니다. 그러면 번역 문서도 원문과 같은 분류에 들고,
+-- 번역 문서의 해시태그는 분류 문서에 적은 영어 이름에서 가져옵니다. 영어 이름이 없으면
+-- 로마자로만 된 태그(PHP, OpenTofu 등)는 그대로 쓰고, 그 밖의 태그는 해시태그로 내보내지 않습니다.
+-- @param frame.args[1] "미디어위키, AWS Lambda"처럼 쉼표로 나눈 태그들
+-- @return string 분류 링크들
 function p.tags( frame )
-	local tags = {}
-	for tag in mw.text.gsplit( frame.args[1] or '', ',', true ) do
-		tag = mw.text.trim( tag )
-		if tag ~= '' then
-			table.insert( tags, tag )
+	local translation = frame:callParserFunction( '#translation', '' ) ~= ''
+	local categories = {}
+	local hashtags = {}
+	local seen = {}
+	for raw in mw.text.gsplit( frame.args[1] or '', ',', true ) do
+		local tag = mw.text.trim( raw, '#%s' )
+		local key = mw.ustring.lower( tag )
+		if tag ~= '' and not seen[key] then
+			seen[key] = true
+			table.insert( categories, '[[분류:문서 주제/' .. tag .. ']]' )
+			local name = tag
+			if translation then
+				name = englishName( tag ) or ( tag:match( '^[%w%s%p]+$' ) and tag ) or ''
+			end
+			name = hashtag( name )
+			if name ~= '' then
+				table.insert( hashtags, name )
+			end
 		end
 	end
-	if #tags == 0 then
-		return ''
+	local out = table.concat( categories )
+	if #hashtags > 0 then
+		out = out .. frame:callParserFunction( 'FEDIFEEDSTAGS', hashtags )
 	end
-	return frame:callParserFunction( 'FEDIFEEDSTAGS', tags )
+	return out
 end
 
 return p
