@@ -306,41 +306,50 @@ function p.atom( frame )
 	}, '\n' )
 end
 
---- 문서 주제 분류 문서에 적은 영어 이름을 읽습니다.
--- 분류 문서에 {{문서 주제 영어 이름|MediaWiki}}처럼 적습니다. 분류 문서를 읽으면 이 모듈을 부른
--- 문서가 그 분류 문서를 끌어온 것으로 기록되므로, 영어 이름을 고치면 번역 문서도 다시 렌더링됩니다.
+--- 문서 주제 분류 문서에 적은 해시태그를 읽습니다.
+-- 분류 문서에 {{문서 주제 해시태그|ko=AWSLambda|en=AWSLambda}}처럼, 그 주제로 실제로 많이 쓰이는
+-- 해시태그 꼴을 찾아 적어 둡니다. 분류 문서를 읽으면 이 모듈을 부른 문서가 그 분류 문서를 끌어온
+-- 것으로 기록되므로, 분류 문서의 해시태그를 고치면 글도 다시 렌더링됩니다.
 -- @param tag 분류 이름에서 "문서 주제/" 뒤의 부분
--- @return string|nil 영어 이름, 분류 문서가 없거나 영어 이름이 없으면 nil
-local function englishName( tag )
+-- @param lang "ko"나 "en"
+-- @return string|nil 해시태그, 분류 문서가 없거나 그 언어의 해시태그가 없으면 nil
+local function categoryHashtag( tag, lang )
 	local title = mw.title.new( '문서 주제/' .. tag, 14 )
 	local content = title and title:getContent()
-	if not content then
+	local call = content and mw.ustring.match( content, '{{%s*문서 주제 해시태그%s*(|[^}]*)}}' )
+	if not call then
 		return nil
 	end
-	local name = mw.ustring.match( content, '{{%s*문서 주제 영어 이름%s*|%s*([^|}]-)%s*}}' )
+	local name = mw.ustring.match( call .. '|', '|%s*' .. lang .. '%s*=%s*#?([^|]-)%s*|' )
 	if name == nil or name == '' then
 		return nil
 	end
 	return name
 end
 
---- 태그를 마스토돈이 읽는 해시태그 꼴로 바꿉니다. 글자, 숫자, 밑줄만 남기므로
--- "AWS Lambda"는 "AWSLambda", "MediaWiki 1.47"은 "MediaWiki147"이 됩니다.
-local function hashtag( tag )
-	return ( mw.ustring.gsub( tag, '[^%w_]', '' ) )
+--- 태그가 그대로 마스토돈의 해시태그가 되는지 확인합니다. 글자, 숫자, 밑줄만 있어야 합니다.
+-- @param ascii true면 로마자와 숫자, 밑줄만 받습니다.
+local function isHashtag( tag, ascii )
+	if ascii then
+		return tag:match( '^[%w_]+$' ) ~= nil
+	end
+	return mw.ustring.match( tag, '^[%w_]+$' ) ~= nil
 end
 
---- 쉼표로 나눈 태그들로 문서를 문서 주제 분류에 넣고, 같은 태그를 해시태그로 {{FEDIFEEDSTAGS:}}에 넘깁니다.
--- 틀:페미위키 블로그 포스트의 tags 매개변수에서 부릅니다. 태그 하나가 분류:문서 주제/<태그>
--- 하나이고, 해시태그는 태그에서 띄어쓰기와 문장 부호를 뺀 것입니다.
+--- 쉼표로 나눈 태그들로 문서를 문서 주제 분류에 넣고, 태그마다 해시태그를 {{FEDIFEEDSTAGS:}}에 넘깁니다.
+-- 틀:페미위키 블로그 포스트의 tags 매개변수에서 부릅니다. 태그 하나가 분류:문서 주제/<태그> 하나입니다.
+--
+-- 해시태그는 태그에서 만들어 내지 않고 분류 문서에 적은 것을 씁니다. 분류 문서에 없으면
+-- 태그가 그대로 해시태그가 될 때(미디어위키, PHP 등)만 태그를 쓰고, "AWS Lambda"처럼
+-- 띄어쓰기가 있는 태그는 해시태그로 내보내지 않습니다.
 --
 -- tags는 <translate> 밖에 한국어로 둡니다. 그러면 번역 문서도 원문과 같은 분류에 들고,
--- 번역 문서의 해시태그는 분류 문서에 적은 영어 이름에서 가져옵니다. 영어 이름이 없으면
--- 로마자로만 된 태그(PHP, OpenTofu 등)는 그대로 쓰고, 그 밖의 태그는 해시태그로 내보내지 않습니다.
+-- 번역 문서의 해시태그는 분류 문서의 en에서 가져옵니다. en이 없으면 로마자로만 된 태그만 씁니다.
 -- @param frame.args[1] "미디어위키, AWS Lambda"처럼 쉼표로 나눈 태그들
 -- @return string 분류 링크들
 function p.tags( frame )
 	local translation = frame:callParserFunction( '#translation', '' ) ~= ''
+	local lang = translation and 'en' or 'ko'
 	local categories = {}
 	local hashtags = {}
 	local seen = {}
@@ -350,12 +359,11 @@ function p.tags( frame )
 		if tag ~= '' and not seen[key] then
 			seen[key] = true
 			table.insert( categories, '[[분류:문서 주제/' .. tag .. ']]' )
-			local name = tag
-			if translation then
-				name = englishName( tag ) or ( tag:match( '^[%w%s%p]+$' ) and tag ) or ''
+			local name = categoryHashtag( tag, lang )
+			if not name and isHashtag( tag, translation ) then
+				name = tag
 			end
-			name = hashtag( name )
-			if name ~= '' then
+			if name then
 				table.insert( hashtags, name )
 			end
 		end
