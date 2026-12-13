@@ -306,23 +306,38 @@ function p.atom( frame )
 	}, '\n' )
 end
 
---- 쉼표로 나눈 해시태그들을 {{FEDIFEEDSTAGS:}}에 넘깁니다.
--- 틀:페미위키 블로그 포스트의 tags 매개변수에서 부릅니다. 매개변수를 <translate> 안에 두면
--- 번역 문서마다 다른 태그를 붙일 수 있습니다. 앞뒤 공백과 "#"은 FediFeeds가 떼어 냅니다.
--- @param frame.args[1] "OpenTofu, Terraform"처럼 쉼표로 나눈 태그들
--- @return string 빈 문자열
+--- 쉼표로 나눈 태그들로 문서를 문서 주제 분류에 넣고, 태그마다 해시태그를 {{FEDIFEEDSTAGS:}}에 넘깁니다.
+-- 틀:페미위키 블로그 포스트의 tags 매개변수에서 부릅니다. 태그는 "분류 이름=해시태그"로 씁니다.
+-- 해시태그는 그 주제로 실제로 많이 쓰이는 꼴을 찾아 적고, 분류 이름과 같으면 "=" 뒤를 생략합니다.
+-- 예: "미디어위키, AWS Lambda=AWSLambda, 작업 큐=JobQueue"
+--
+-- tags를 <translate> 안에 두면 번역 문서는 "=" 뒤의 해시태그만 자기 언어로 바꿉니다.
+-- 번역 문서에서는 문서 주제 분류를 달지 않고 해시태그만 넘깁니다.
+-- 띄어쓰기처럼 마스토돈이 해시태그로 읽지 않는 꼴은 FediFeeds가 뺍니다.
+-- @param frame.args[1] 쉼표로 나눈 태그들
+-- @return string 분류 링크들
 function p.tags( frame )
-	local tags = {}
-	for tag in mw.text.gsplit( frame.args[1] or '', ',', true ) do
-		tag = mw.text.trim( tag )
-		if tag ~= '' then
-			table.insert( tags, tag )
+	local translation = frame:callParserFunction( '#translation', '' ) ~= ''
+	local categories = {}
+	local hashtags = {}
+	local seen = {}
+	for raw in mw.text.gsplit( frame.args[1] or '', ',', true ) do
+		local category, hashtag = raw:match( '^(.-)=(.*)$' )
+		category = mw.text.trim( category or raw )
+		hashtag = mw.text.trim( hashtag or raw, '#%s' )
+		if category ~= '' and not translation and not seen[category] then
+			seen[category] = true
+			table.insert( categories, '[[분류:문서 주제/' .. category .. ']]' )
+		end
+		if hashtag ~= '' then
+			table.insert( hashtags, hashtag )
 		end
 	end
-	if #tags == 0 then
-		return ''
+	local out = table.concat( categories )
+	if #hashtags > 0 then
+		out = out .. frame:callParserFunction( 'FEDIFEEDSTAGS', hashtags )
 	end
-	return frame:callParserFunction( 'FEDIFEEDSTAGS', tags )
+	return out
 end
 
 return p
