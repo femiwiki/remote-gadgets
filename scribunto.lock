@@ -95,13 +95,13 @@
       ]
     },
     "@en/Wd": {
-      "pageid": 51376229,
-      "revid": 1388325680,
+      "pageid": 85099581,
+      "revid": 1392631477,
       "title": "Module:Wd"
     },
     "@en/Wd/i18n": {
-      "pageid": 54004752,
-      "revid": 1383968286,
+      "pageid": 85099584,
+      "revid": 1392631489,
       "title": "Module:Wd/i18n"
     },
     "@en/Yesno": {
@@ -137,7 +137,7 @@
     },
     "@ko/Citation/CS1": {
       "pageid": 950941,
-      "revid": 40662290,
+      "revid": 43045667,
       "title": "\ubaa8\ub4c8:Citation/CS1",
       "dependencies": [
         "@ko/Citation/CS1/COinS",
@@ -154,7 +154,7 @@
         "@ko/Citation/CS1/Utilities/sandbox",
         "@ko/Citation/CS1/Whitelist",
         "@ko/Citation/CS1/Whitelist/sandbox",
-        "@ko/ISOdate",
+        "@ko/ISOdate2",
         "@ko/Langname/data"
       ]
     },
@@ -272,10 +272,10 @@
       "revid": 13212479,
       "title": "\ubaa8\ub4c8:Hangul/data"
     },
-    "@ko/ISOdate": {
+    "@ko/ISOdate2": {
       "pageid": 1258807,
-      "revid": 40956712,
-      "title": "\ubaa8\ub4c8:ISOdate",
+      "revid": 43045657,
+      "title": "\ubaa8\ub4c8:ISOdate2",
       "dependencies": [
         "@ko/Date2"
       ]
