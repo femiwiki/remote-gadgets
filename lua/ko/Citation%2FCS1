@@ -5,7 +5,7 @@ This module was originally on https://ko.wikipedia.org/wiki/Module:Citation/CS1 
 
 local cs1 ={};
 
-local ISOdate = require('모듈:@ko/ISOdate')._ISOdate								-- 로컬: 날짜 변환을 위해 추가
+local ISOdate = require('모듈:@ko/ISOdate2')._ISOdate								-- 로컬: 날짜 변환을 위해 추가
 local langdata = mw.loadData('Module:@ko/Langname/data')							-- 로컬: 언어 이름 지역화 
 local lang_name = langdata.lang_name
 
